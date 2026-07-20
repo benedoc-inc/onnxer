@@ -18,6 +18,7 @@ import (
 type PrepackedWeightsContainer struct {
 	ptr     api.OrtPrepackedWeightsContainer
 	runtime *Runtime
+	cleanup runtime.Cleanup
 }
 
 // NewPrepackedWeightsContainer creates a new empty container for sharing
@@ -33,7 +34,12 @@ func (r *Runtime) NewPrepackedWeightsContainer() (*PrepackedWeightsContainer, er
 		ptr:     ptr,
 		runtime: r,
 	}
-	runtime.AddCleanup(c, func(_ struct{}) { c.Close() }, struct{}{})
+	apiFuncs := r.apiFuncs
+	c.cleanup = runtime.AddCleanup(c, func(ptr api.OrtPrepackedWeightsContainer) {
+		if ptr != 0 {
+			apiFuncs.ReleasePrepackedWeightsContainer(ptr)
+		}
+	}, ptr)
 	return c, nil
 }
 
@@ -44,4 +50,6 @@ func (c *PrepackedWeightsContainer) Close() {
 		c.runtime.apiFuncs.ReleasePrepackedWeightsContainer(c.ptr)
 		c.ptr = 0
 	}
+	c.cleanup.Stop()
+	runtime.KeepAlive(c)
 }

@@ -40,6 +40,7 @@ func (mi *MemoryInfo) Close() {
 type IoBinding struct {
 	ptr     api.OrtIoBinding
 	session *Session
+	cleanup runtime.Cleanup
 }
 
 // NewIoBinding creates a new IO binding for this session.
@@ -58,7 +59,12 @@ func (s *Session) NewIoBinding() (*IoBinding, error) {
 		ptr:     bindingPtr,
 		session: s,
 	}
-	runtime.AddCleanup(b, func(_ struct{}) { b.Close() }, struct{}{})
+	apiFuncs := s.runtime.apiFuncs
+	b.cleanup = runtime.AddCleanup(b, func(ptr api.OrtIoBinding) {
+		if ptr != 0 {
+			apiFuncs.ReleaseIoBinding(ptr)
+		}
+	}, bindingPtr)
 	return b, nil
 }
 
@@ -182,4 +188,6 @@ func (b *IoBinding) Close() {
 		b.session.runtime.apiFuncs.ReleaseIoBinding(b.ptr)
 		b.ptr = 0
 	}
+	b.cleanup.Stop()
+	runtime.KeepAlive(b)
 }

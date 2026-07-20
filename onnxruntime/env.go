@@ -12,6 +12,7 @@ import (
 type Env struct {
 	ptr     api.OrtEnv
 	runtime *Runtime
+	cleanup runtime.Cleanup
 }
 
 // NewEnv creates a new ONNX Runtime environment with the specified logging level and identifier.
@@ -29,7 +30,15 @@ func (r *Runtime) NewEnv(logID string, logLevel LoggingLevel) (*Env, error) {
 		ptr:     envPtr,
 		runtime: r,
 	}
-	runtime.AddCleanup(env, func(_ struct{}) { env.Close() }, struct{}{})
+	// The cleanup closure must not close over env (the registered object),
+	// per runtime.AddCleanup's contract. It captures only apiFuncs and
+	// receives the native handle via the arg slot.
+	apiFuncs := r.apiFuncs
+	env.cleanup = runtime.AddCleanup(env, func(ptr api.OrtEnv) {
+		if ptr != 0 {
+			apiFuncs.ReleaseEnv(ptr)
+		}
+	}, envPtr)
 	return env, nil
 }
 
@@ -59,4 +68,7 @@ func (e *Env) Close() {
 		e.runtime.apiFuncs.ReleaseEnv(e.ptr)
 		e.ptr = 0
 	}
+	e.cleanup.Stop()
+	// Keep e alive across Stop; see runtime.Cleanup.Stop docs.
+	runtime.KeepAlive(e)
 }

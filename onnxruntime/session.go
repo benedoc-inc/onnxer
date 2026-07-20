@@ -95,6 +95,7 @@ type SessionOptions struct {
 type Session struct {
 	ptr     api.OrtSession
 	runtime *Runtime
+	cleanup goruntime.Cleanup
 
 	// metadata
 	inputNames  []string
@@ -209,7 +210,12 @@ func (r *Runtime) finalizeSession(sessionPtr api.OrtSession) (*Session, error) {
 		ptr:     sessionPtr,
 		runtime: r,
 	}
-	goruntime.AddCleanup(session, func(_ struct{}) { session.Close() }, struct{}{})
+	apiFuncs := r.apiFuncs
+	session.cleanup = goruntime.AddCleanup(session, func(ptr api.OrtSession) {
+		if ptr != 0 {
+			apiFuncs.ReleaseSession(ptr)
+		}
+	}, sessionPtr)
 
 	if err := session.initializeMetadata(); err != nil {
 		session.Close()
@@ -726,4 +732,6 @@ func (s *Session) Close() {
 		s.runtime.apiFuncs.ReleaseSession(s.ptr)
 		s.ptr = 0
 	}
+	s.cleanup.Stop()
+	goruntime.KeepAlive(s)
 }
