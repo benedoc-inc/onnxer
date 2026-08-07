@@ -6,80 +6,149 @@ on:
   pull_request:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+
 jobs:
-  build:
+  lint:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        ort-version: ["1.23.0", "1.24.2"]
-    env:
-      ONNXRUNTIME_VERSION: ${{ matrix.ort-version }}
-      ONNXRUNTIME_GENAI_VERSION: "0.11.0"
     steps:
     - uses: actions/checkout@v6
 
     - uses: actions/setup-go@v6
       with:
-        go-version-file: 'go.mod'
+        go-version: '1.26.x'
 
+    # Staticcheck must be built with a toolchain at least as new as the
+    # module's go directive, otherwise it fails with "unsupported version".
     - name: Install staticcheck
-      run: go install honnef.co/go/tools/cmd/staticcheck@2025.1.1
+      run: go install honnef.co/go/tools/cmd/staticcheck@2026.1
 
     - name: Setup go.work
       run: make setup-workspace
 
-    - name: Build
-      run: go build -v github.com/benedoc-inc/onnxer/...
-
     - name: Lint
       run: make lint
+
+  test:
+    name: test (${{ matrix.os }}, go${{ matrix.go }}, ort${{ matrix.ort }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The library loads ONNX Runtime through purego on Unix and
+        # syscall.LoadLibrary on Windows, so the Windows entries are the only
+        # thing that actually exercises that loader. Both Go versions are kept
+        # because runtime.AddCleanup only panics on misuse from 1.26 onward.
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        go: ['1.25.x', '1.26.x']
+        ort: ['1.23.0']
+        include:
+          - os: ubuntu-latest
+            go: '1.26.x'
+            ort: '1.24.2'
+    steps:
+    - uses: actions/checkout@v6
+
+    - uses: actions/setup-go@v6
+      with:
+        go-version: ${{ matrix.go }}
 
     - name: Cache ONNX Runtime
       id: cache-onnxruntime
       uses: actions/cache@v4
       with:
-        path: lib/libonnxruntime.so*
-        key: onnxruntime-linux-x64-${{ matrix.ort-version }}
+        path: libs/${{ matrix.ort }}
+        key: onnxruntime-${{ matrix.os }}-${{ matrix.ort }}
 
     - name: Download ONNX Runtime
       if: steps.cache-onnxruntime.outputs.cache-hit != 'true'
+      shell: bash
       run: |
-        ./download.sh ${{ env.ONNXRUNTIME_VERSION }}
-        mkdir -p lib
-        cp libs/${{ env.ONNXRUNTIME_VERSION }}/lib/libonnxruntime.so* lib/
-        rm -rf libs/${{ env.ONNXRUNTIME_VERSION }}
+        ./download.sh ${{ matrix.ort }}
+        # Windows ships ~380MB of debug symbols that the tests never need.
+        find "libs/${{ matrix.ort }}" -name '*.pdb' -delete || true
 
-    - name: Cache ONNX Runtime GenAI
-      id: cache-genai
-      uses: actions/cache@v4
-      with:
-        path: lib/libonnxruntime-genai.so
-        key: genai-linux-x64-${{ env.ONNXRUNTIME_GENAI_VERSION }}
-
-    - name: Download ONNX Runtime GenAI
-      if: steps.cache-genai.outputs.cache-hit != 'true'
+    - name: Resolve library path
+      shell: bash
       run: |
-        ./download_genai.sh ${{ env.ONNXRUNTIME_GENAI_VERSION }}
-        mkdir -p lib
-        cp libs/genai/${{ env.ONNXRUNTIME_GENAI_VERSION }}/lib/libonnxruntime-genai.so lib/
-        rm -rf libs/genai/${{ env.ONNXRUNTIME_GENAI_VERSION }}
+        set -euo pipefail
+        case "${{ runner.os }}" in
+          Linux)   lib="libs/${{ matrix.ort }}/lib/libonnxruntime.so" ;;
+          macOS)   lib="libs/${{ matrix.ort }}/lib/libonnxruntime.dylib" ;;
+          Windows) lib="libs/${{ matrix.ort }}/lib/onnxruntime.dll" ;;
+        esac
+        test -f "$lib" || { echo "missing $lib"; ls -R "libs/${{ matrix.ort }}/lib" || true; exit 1; }
+        if [ "${{ runner.os }}" = "Windows" ]; then
+          # LoadLibrary needs a native path; Git Bash reports /d/a/... which it
+          # cannot open. GITHUB_PATH is used rather than exporting PATH here so
+          # the runner handles the conversion, and so dependent DLLs sitting
+          # next to onnxruntime.dll still resolve.
+          abs="$(cygpath -w "$(pwd)/$lib")"
+          cygpath -w "$(pwd)/libs/${{ matrix.ort }}/lib" >> "$GITHUB_PATH"
+        else
+          abs="$(pwd)/$lib"
+        fi
+        echo "ONNXRUNTIME_LIB_PATH=$abs" >> "$GITHUB_ENV"
+        echo "resolved: $abs"
 
-    - name: Test with coverage and race detection
-      run: go test -race -v -coverprofile=coverage.out ./...
+    - name: Build
+      run: go build -v ./...
+
+    - name: Test
+      shell: bash
+      run: |
+        # The race detector needs a C toolchain, which is not reliably present
+        # on the Windows runners, so race is limited to the Unix jobs.
+        if [ "${{ runner.os }}" = "Windows" ]; then
+          go test -v -coverprofile=coverage.out ./...
+        else
+          go test -race -v -coverprofile=coverage.out ./...
+        fi
       env:
-        LD_LIBRARY_PATH: ${{ github.workspace }}/lib
+        LD_LIBRARY_PATH: ${{ github.workspace }}/libs/${{ matrix.ort }}/lib
+        DYLD_LIBRARY_PATH: ${{ github.workspace }}/libs/${{ matrix.ort }}/lib
 
     - name: Check coverage
+      shell: bash
       run: |
-        total=$(go tool cover -func=coverage.out | grep total | awk '{print $3}' | sed 's/%//')
-        echo "Total coverage: ${total}%"
-        echo "## Test Coverage: ${total}%" >> $GITHUB_STEP_SUMMARY
+        total=$(go tool cover -func=coverage.out | grep total | awk '{print $3}')
+        echo "Total coverage: ${total}"
+        echo "## ${{ matrix.os }} go${{ matrix.go }} ort${{ matrix.ort }}: ${total}" >> "$GITHUB_STEP_SUMMARY"
+
+  examples:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+
+    - uses: actions/setup-go@v6
+      with:
+        go-version: '1.26.x'
 
     - name: Build examples
       run: |
-        for dir in examples/*/; do
+        for dir in examples/*/ examples/genai/*/; do
           if [ -f "$dir/go.mod" ]; then
             echo "Building $dir..."
             (cd "$dir" && go build ./...)
           fi
+        done
+
+  cross-compile:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+
+    - uses: actions/setup-go@v6
+      with:
+        go-version: '1.26.x'
+
+    # Cheap guard against a platform-specific build tag regression on targets
+    # the test matrix does not run on, such as windows/arm64.
+    - name: Cross compile
+      run: |
+        set -e
+        for target in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+          echo "==> $target"
+          GOOS=${target%/*} GOARCH=${target#*/} go build ./...
         done
