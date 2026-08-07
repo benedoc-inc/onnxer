@@ -129,7 +129,10 @@ func (r *Runtime) newSessionFromFile(env *Env, modelPath string, options *Sessio
 	}
 	defer cleanupOpts()
 
-	modelPathBytes := append([]byte(modelPath), 0)
+	modelPathBytes, err := cstrings.OrtPath(modelPath)
+	if err != nil {
+		return nil, fmt.Errorf("invalid model path %q: %w", modelPath, err)
+	}
 	var sessionPtr api.OrtSession
 	var status api.OrtStatus
 
@@ -644,7 +647,10 @@ func (r *Runtime) configureSessionOptions(optsPtr api.OrtSessionOptions, options
 	}
 
 	if options.ProfilingOutputPath != "" {
-		pathBytes := append([]byte(options.ProfilingOutputPath), 0)
+		pathBytes, err := cstrings.OrtPath(options.ProfilingOutputPath)
+		if err != nil {
+			return fmt.Errorf("invalid profiling output path %q: %w", options.ProfilingOutputPath, err)
+		}
 		status := r.apiFuncs.EnableProfiling(optsPtr, &pathBytes[0])
 		if err := r.statusError(status); err != nil {
 			return fmt.Errorf("failed to enable profiling: %w", err)
@@ -652,7 +658,10 @@ func (r *Runtime) configureSessionOptions(optsPtr api.OrtSessionOptions, options
 	}
 
 	if options.OptimizedModelFilePath != "" {
-		pathBytes := append([]byte(options.OptimizedModelFilePath), 0)
+		pathBytes, err := cstrings.OrtPath(options.OptimizedModelFilePath)
+		if err != nil {
+			return fmt.Errorf("invalid optimized model file path %q: %w", options.OptimizedModelFilePath, err)
+		}
 		status := r.apiFuncs.SetOptimizedModelFilePath(optsPtr, &pathBytes[0])
 		if err := r.statusError(status); err != nil {
 			return fmt.Errorf("failed to set optimized model file path: %w", err)
