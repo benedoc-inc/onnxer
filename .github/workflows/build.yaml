@@ -42,13 +42,18 @@ jobs:
         # because runtime.AddCleanup only panics on misuse from 1.26 onward.
         os: [ubuntu-latest, windows-latest, macos-latest]
         go: ['1.25.x', '1.26.x']
-        ort: ['1.23.0']
+        ort: ['1.24.2']
         genai: ['0.11.0']
         include:
+          # Older ONNX Runtime, kept so the v23 API path stays covered. GenAI
+          # 0.11.0 refuses to initialise against it, reporting "Onnxruntime is
+          # installed but is too old", so this job runs without GenAI. An empty
+          # genai value leaves ONNXRUNTIME_GENAI_LIB_PATH unset, which makes the
+          # GenAI tests skip rather than fail.
           - os: ubuntu-latest
             go: '1.26.x'
-            ort: '1.24.2'
-            genai: '0.11.0'
+            ort: '1.23.0'
+            genai: ''
     steps:
     - uses: actions/checkout@v6
 
@@ -73,6 +78,7 @@ jobs:
 
     - name: Cache ONNX Runtime GenAI
       id: cache-genai
+      if: matrix.genai != ''
       uses: actions/cache@v4
       with:
         path: libs/genai/${{ matrix.genai }}
@@ -81,7 +87,7 @@ jobs:
         key: genai-${{ matrix.os }}-${{ matrix.genai }}-ort${{ matrix.ort }}
 
     - name: Download ONNX Runtime GenAI
-      if: steps.cache-genai.outputs.cache-hit != 'true'
+      if: matrix.genai != '' && steps.cache-genai.outputs.cache-hit != 'true'
       shell: bash
       run: |
         ./download_genai.sh ${{ matrix.genai }}
@@ -106,28 +112,34 @@ jobs:
             ;;
         esac
         test -f "$lib" || { echo "missing $lib"; ls -R "libs/${{ matrix.ort }}/lib" || true; exit 1; }
-        # Setting ONNXRUNTIME_GENAI_LIB_PATH turns a load failure into a test
-        # failure rather than a skip, so a platform cannot quietly stop being
-        # covered. Assert the file is really there before promising that.
-        test -f "$glib" || { echo "missing $glib"; ls -R "libs/genai/${{ matrix.genai }}" || true; exit 1; }
-        # GenAI resolves ONNX Runtime relative to its own location rather than
-        # through the loader search path, and a C++ static initializer throws
-        # an uncaught exception when it cannot find it. That aborts the whole
-        # test binary from inside dlopen, so it cannot be reported as a Go
-        # error. Copying the runtime alongside GenAI is what keeps it loadable.
-        # No -type f here: the unversioned name GenAI actually looks for, such
-        # as libonnxruntime.dylib, is a symlink to the versioned file. cp
-        # dereferences it, so the copy lands as a real library.
-        find "libs/${{ matrix.ort }}/lib" -maxdepth 1 \( -type f -o -type l \) \
-          \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' -o -name '*.dll' \) \
-          -exec cp -L {} "libs/genai/${{ matrix.genai }}/lib/" \;
-        ls -l "libs/genai/${{ matrix.genai }}/lib/"
-        if [ "${{ runner.os }}" = "Windows" ]; then
-          echo "ONNXRUNTIME_GENAI_LIB_PATH=$(cygpath -w "$(pwd)/$glib")" >> "$GITHUB_ENV"
-          cygpath -w "$(pwd)/libs/genai/${{ matrix.genai }}/lib" >> "$GITHUB_PATH"
+
+        if [ -n "${{ matrix.genai }}" ]; then
+          # Setting ONNXRUNTIME_GENAI_LIB_PATH turns a load failure into a test
+          # failure rather than a skip, so a platform cannot quietly stop being
+          # covered. Assert the file is really there before promising that.
+          test -f "$glib" || { echo "missing $glib"; ls -R "libs/genai/${{ matrix.genai }}" || true; exit 1; }
+          # GenAI resolves ONNX Runtime relative to its own location rather than
+          # through the loader search path, and a C++ static initializer throws
+          # an uncaught exception when it cannot find it. That aborts the whole
+          # test binary from inside dlopen, so it cannot be reported as a Go
+          # error. Copying the runtime alongside GenAI is what keeps it loadable.
+          # No -type f here: the unversioned name GenAI actually looks for, such
+          # as libonnxruntime.dylib, is a symlink to the versioned file. cp
+          # dereferences it, so the copy lands as a real library.
+          find "libs/${{ matrix.ort }}/lib" -maxdepth 1 \( -type f -o -type l \) \
+            \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' -o -name '*.dll' \) \
+            -exec cp -L {} "libs/genai/${{ matrix.genai }}/lib/" \;
+          ls -l "libs/genai/${{ matrix.genai }}/lib/"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            echo "ONNXRUNTIME_GENAI_LIB_PATH=$(cygpath -w "$(pwd)/$glib")" >> "$GITHUB_ENV"
+            cygpath -w "$(pwd)/libs/genai/${{ matrix.genai }}/lib" >> "$GITHUB_PATH"
+          else
+            echo "ONNXRUNTIME_GENAI_LIB_PATH=$(pwd)/$glib" >> "$GITHUB_ENV"
+          fi
         else
-          echo "ONNXRUNTIME_GENAI_LIB_PATH=$(pwd)/$glib" >> "$GITHUB_ENV"
+          echo "GenAI not configured for this job; its tests will skip."
         fi
+
         if [ "${{ runner.os }}" = "Windows" ]; then
           # LoadLibrary needs a native path; Git Bash reports /d/a/... which it
           # cannot open. GITHUB_PATH is used rather than exporting PATH here so
