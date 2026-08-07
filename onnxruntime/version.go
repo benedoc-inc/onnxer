@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
 	"github.com/benedoc-inc/onnxer/internal/cstrings"
+	"github.com/benedoc-inc/onnxer/internal/lib"
 )
 
 // apiBase is the common structure across all API versions.
@@ -16,10 +16,10 @@ type apiBase struct {
 
 // getVersionString returns the ONNX Runtime library version string.
 // This is useful for logging and debugging purposes.
-func getVersionString(libraryHandle uintptr) (string, error) {
+func getVersionString(libraryHandle lib.Handle) (string, error) {
 	// Get OrtGetAPIBase function
 	var ortGetAPIBase func() *apiBase
-	purego.RegisterLibFunc(&ortGetAPIBase, libraryHandle, "OrtGetApiBase")
+	libraryHandle.RegisterLibFunc(&ortGetAPIBase, "OrtGetApiBase")
 
 	// Get the API base
 	base := ortGetAPIBase()
@@ -29,7 +29,7 @@ func getVersionString(libraryHandle uintptr) (string, error) {
 
 	// Register GetVersionString function
 	var getVersionStringFunc func() *byte
-	purego.RegisterFunc(&getVersionStringFunc, base.GetVersionString)
+	libraryHandle.RegisterFunc(&getVersionStringFunc, base.GetVersionString)
 
 	// Get version string
 	versionPtr := getVersionStringFunc()

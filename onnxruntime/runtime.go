@@ -7,10 +7,10 @@ import (
 	"unsafe"
 
 	"github.com/benedoc-inc/onnxer/internal/cstrings"
+	"github.com/benedoc-inc/onnxer/internal/lib"
 	"github.com/benedoc-inc/onnxer/onnxruntime/internal/api"
 	v23 "github.com/benedoc-inc/onnxer/onnxruntime/internal/api/v23"
 	v24 "github.com/benedoc-inc/onnxer/onnxruntime/internal/api/v24"
-	"github.com/ebitengine/purego"
 )
 
 // supportedAPIVersions lists all API versions supported by this library.
@@ -34,7 +34,7 @@ func getDefaultLibraryName() string {
 // Multiple Runtime instances can coexist, allowing the use of different
 // ONNX Runtime versions simultaneously.
 type Runtime struct {
-	libraryHandle uintptr
+	libraryHandle lib.Handle
 	apiVersion    uint32
 	versionString string
 
@@ -63,7 +63,7 @@ func NewRuntime(libraryPath string, apiVersion uint32) (*Runtime, error) {
 		libraryPath = getDefaultLibraryName()
 	}
 
-	libraryHandle, err := purego.Dlopen(libraryPath, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	libraryHandle, err := lib.Open(libraryPath, lib.RTLD_NOW|lib.RTLD_GLOBAL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load library: %w", err)
 	}
@@ -117,7 +117,7 @@ func (r *Runtime) initializeAPI() error {
 
 // initializeV23API initializes the v23 API function pointers.
 func (r *Runtime) initializeV23API() error {
-	apiFuncs, err := v23.InitializeFuncs(r.libraryHandle)
+	apiFuncs, err := v23.InitializeFuncs(uintptr(r.libraryHandle))
 	if err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func (r *Runtime) initializeV23API() error {
 
 // initializeV24API initializes the v24 API function pointers.
 func (r *Runtime) initializeV24API() error {
-	apiFuncs, err := v24.InitializeFuncs(r.libraryHandle)
+	apiFuncs, err := v24.InitializeFuncs(uintptr(r.libraryHandle))
 	if err != nil {
 		return err
 	}
@@ -191,7 +191,12 @@ func (r *Runtime) Close() error {
 	r.apiFuncs = nil
 
 	if r.libraryHandle != 0 {
-		// Note: purego doesn't provide Dlclose, so we just clear our reference
+		// Deliberately not unloading the library here. Objects created from
+		// this Runtime (Env, Session, Value, ...) register GC cleanups that
+		// hold function pointers into it, and those cleanups may still run
+		// after Close if the caller dropped an object without closing it.
+		// Unloading would turn that into a call through an unmapped address.
+		// The handle is reclaimed by the OS at process exit.
 		r.libraryHandle = 0
 	}
 	return nil

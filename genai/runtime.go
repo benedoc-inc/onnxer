@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"runtime"
 
-	"github.com/ebitengine/purego"
 	"github.com/benedoc-inc/onnxer/genai/internal/api"
+	"github.com/benedoc-inc/onnxer/internal/lib"
 )
 
 // getDefaultLibraryName returns the default GenAI library name based on the current platform.
@@ -24,7 +24,7 @@ func getDefaultLibraryName() string {
 
 // Runtime represents an instance of the ONNX Runtime GenAI library.
 type Runtime struct {
-	libraryHandle uintptr
+	libraryHandle lib.Handle
 	funcs         *api.Funcs
 }
 
@@ -38,12 +38,12 @@ func NewRuntime(libraryPath string) (*Runtime, error) {
 		libraryPath = getDefaultLibraryName()
 	}
 
-	libraryHandle, err := purego.Dlopen(libraryPath, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	libraryHandle, err := lib.Open(libraryPath, lib.RTLD_NOW|lib.RTLD_GLOBAL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load GenAI library: %w", err)
 	}
 
-	funcs, err := api.InitializeFuncs(libraryHandle)
+	funcs, err := api.InitializeFuncs(uintptr(libraryHandle))
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize GenAI API functions: %w", err)
 	}
@@ -79,6 +79,9 @@ func (r *Runtime) Close() error {
 	}
 
 	if r.libraryHandle != 0 {
+		// Not unloading the library, for the same reason Shutdown is not
+		// called above: the global state it owns outlives an individual
+		// Runtime. The handle is reclaimed by the OS at process exit.
 		r.libraryHandle = 0
 	}
 

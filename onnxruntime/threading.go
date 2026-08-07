@@ -29,6 +29,7 @@ import (
 type ThreadingOptions struct {
 	ptr     api.OrtThreadingOptions
 	runtime *Runtime
+	cleanup runtime.Cleanup
 }
 
 // NewThreadingOptions creates new threading options for configuring global thread pools.
@@ -43,7 +44,12 @@ func (r *Runtime) NewThreadingOptions() (*ThreadingOptions, error) {
 		ptr:     ptr,
 		runtime: r,
 	}
-	runtime.AddCleanup(t, func(_ struct{}) { t.Close() }, struct{}{})
+	apiFuncs := r.apiFuncs
+	t.cleanup = runtime.AddCleanup(t, func(ptr api.OrtThreadingOptions) {
+		if ptr != 0 {
+			apiFuncs.ReleaseThreadingOptions(ptr)
+		}
+	}, ptr)
 	return t, nil
 }
 
@@ -89,6 +95,8 @@ func (t *ThreadingOptions) Close() {
 		t.runtime.apiFuncs.ReleaseThreadingOptions(t.ptr)
 		t.ptr = 0
 	}
+	t.cleanup.Stop()
+	runtime.KeepAlive(t)
 }
 
 // NewEnvWithGlobalThreadPools creates an environment that uses global thread pools
@@ -108,6 +116,11 @@ func (r *Runtime) NewEnvWithGlobalThreadPools(logID string, logLevel LoggingLeve
 		ptr:     envPtr,
 		runtime: r,
 	}
-	runtime.AddCleanup(env, func(_ struct{}) { env.Close() }, struct{}{})
+	apiFuncs := r.apiFuncs
+	env.cleanup = runtime.AddCleanup(env, func(ptr api.OrtEnv) {
+		if ptr != 0 {
+			apiFuncs.ReleaseEnv(ptr)
+		}
+	}, envPtr)
 	return env, nil
 }

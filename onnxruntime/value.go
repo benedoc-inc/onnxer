@@ -26,9 +26,11 @@ type TensorData interface {
 // While a finalizer is set as a safety net, you should always call Close
 // explicitly (typically via defer) to ensure timely release of native memory.
 type Value struct {
-	ptr     api.OrtValue
-	infoPtr api.OrtTensorTypeAndShapeInfo
-	runtime *Runtime
+	ptr         api.OrtValue
+	infoPtr     api.OrtTensorTypeAndShapeInfo
+	runtime     *Runtime
+	cleanup     runtime.Cleanup
+	infoCleanup runtime.Cleanup
 }
 
 func (r *Runtime) newValueFromPtr(ptr api.OrtValue) *Value {
@@ -37,10 +39,15 @@ func (r *Runtime) newValueFromPtr(ptr api.OrtValue) *Value {
 		runtime: r,
 	}
 
-	// Clean up resources when the Value is no longer reachable.
-	runtime.AddCleanup(v, func(_ struct{}) {
-		v.Close()
-	}, struct{}{})
+	// The cleanup closure must not close over v (the registered object),
+	// per runtime.AddCleanup's contract — it captures only apiFuncs and
+	// receives the native handle via the arg slot.
+	apiFuncs := r.apiFuncs
+	v.cleanup = runtime.AddCleanup(v, func(ptr api.OrtValue) {
+		if ptr != 0 {
+			apiFuncs.ReleaseValue(ptr)
+		}
+	}, ptr)
 	return v
 }
 
@@ -56,6 +63,16 @@ func (v *Value) initTensorTypeAndShapeInfo() error {
 		return fmt.Errorf("failed to get tensor type and shape: %w", err)
 	}
 	v.infoPtr = infoPtr
+
+	// Register a cleanup for the info handle. Like the value cleanup above,
+	// the closure must not close over v; it captures only apiFuncs and
+	// receives infoPtr via the arg slot.
+	apiFuncs := v.runtime.apiFuncs
+	v.infoCleanup = runtime.AddCleanup(v, func(ptr api.OrtTensorTypeAndShapeInfo) {
+		if ptr != 0 {
+			apiFuncs.ReleaseTensorTypeAndShapeInfo(ptr)
+		}
+	}, infoPtr)
 	return nil
 }
 
@@ -160,6 +177,10 @@ func (v *Value) GetTensorElementCount() (int, error) {
 func (v *Value) Close() {
 	v.releaseValue()
 	v.releaseInfo()
+	v.cleanup.Stop()
+	v.infoCleanup.Stop()
+	// Keep v alive across Stop; see runtime.Cleanup.Stop docs.
+	runtime.KeepAlive(v)
 }
 
 func (v *Value) releaseValue() {
