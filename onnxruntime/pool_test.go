@@ -275,8 +275,12 @@ func TestSessionPoolStats(t *testing.T) {
 	if stats.PoolSize != 2 {
 		t.Errorf("Expected pool size 2, got %d", stats.PoolSize)
 	}
-	if stats.AvgLatency() == 0 {
-		t.Error("Expected non-zero avg latency")
+
+	// Five runs of a microsecond-scale model can still total zero on a coarse
+	// clock, so keep going until the measurement registers.
+	runUntilObserved(t, pool, func() bool { return pool.Stats().TotalLatency > 0 })
+	if avg := pool.Stats().AvgLatency(); avg <= 0 {
+		t.Errorf("Expected positive avg latency, got %v", avg)
 	}
 }
 
