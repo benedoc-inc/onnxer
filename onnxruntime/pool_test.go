@@ -34,6 +34,31 @@ func newTestPool(t *testing.T, size int, hooks ...Hook) *SessionPool {
 	return pool
 }
 
+// runUntilObserved repeats inferences until observed reports true, or gives up.
+//
+// A single inference on the test model takes a few microseconds, which is well
+// below the clock granularity on some platforms: Windows ticks at roughly 15ms,
+// so one run can legitimately measure as exactly zero. Repeating until the
+// measurement crosses a tick boundary tests that latency is recorded at all,
+// without assuming a resolution the platform does not promise.
+func runUntilObserved(t *testing.T, pool *SessionPool, observed func() bool) {
+	t.Helper()
+
+	const maxRuns = 20000
+	for i := 0; i < maxRuns; i++ {
+		if observed() {
+			return
+		}
+		outputs := runPoolInference(t, pool)
+		for _, v := range outputs {
+			v.Close()
+		}
+	}
+	if !observed() {
+		t.Errorf("no measurable duration after %d runs", maxRuns)
+	}
+}
+
 func runPoolInference(t *testing.T, pool *SessionPool) map[string]*Value {
 	t.Helper()
 	runtime := pool.runtime
@@ -74,8 +99,10 @@ func TestSessionPoolBasic(t *testing.T) {
 	if stats.TotalErrors != 0 {
 		t.Errorf("Expected 0 errors, got %d", stats.TotalErrors)
 	}
-	if stats.AvgLatency() == 0 {
-		t.Error("Expected non-zero average latency")
+
+	runUntilObserved(t, pool, func() bool { return pool.Stats().TotalLatency > 0 })
+	if avg := pool.Stats().AvgLatency(); avg <= 0 {
+		t.Errorf("Expected positive average latency, got %v", avg)
 	}
 }
 
@@ -177,8 +204,10 @@ func TestSessionPoolHooks(t *testing.T) {
 	if afterCount.Load() != 1 {
 		t.Errorf("Expected 1 AfterRun call, got %d", afterCount.Load())
 	}
-	if lastDuration.Load() == 0 {
-		t.Error("Expected non-zero duration in hook")
+
+	runUntilObserved(t, pool, func() bool { return lastDuration.Load() > 0 })
+	if d := lastDuration.Load(); d <= 0 {
+		t.Errorf("Expected positive duration in hook, got %v", time.Duration(d))
 	}
 }
 
@@ -246,8 +275,12 @@ func TestSessionPoolStats(t *testing.T) {
 	if stats.PoolSize != 2 {
 		t.Errorf("Expected pool size 2, got %d", stats.PoolSize)
 	}
-	if stats.AvgLatency() == 0 {
-		t.Error("Expected non-zero avg latency")
+
+	// Five runs of a microsecond-scale model can still total zero on a coarse
+	// clock, so keep going until the measurement registers.
+	runUntilObserved(t, pool, func() bool { return pool.Stats().TotalLatency > 0 })
+	if avg := pool.Stats().AvgLatency(); avg <= 0 {
+		t.Errorf("Expected positive avg latency, got %v", avg)
 	}
 }
 

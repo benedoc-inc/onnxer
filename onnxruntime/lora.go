@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"unsafe"
 
+	"github.com/benedoc-inc/onnxer/internal/cstrings"
 	"github.com/benedoc-inc/onnxer/onnxruntime/internal/api"
 )
 
@@ -30,7 +31,10 @@ type LoraAdapter struct {
 
 // LoadLoraAdapterFromFile loads a LoRA adapter from a file path.
 func (r *Runtime) LoadLoraAdapterFromFile(path string) (*LoraAdapter, error) {
-	pathBytes := append([]byte(path), 0)
+	pathBytes, err := cstrings.OrtPath(path)
+	if err != nil {
+		return nil, fmt.Errorf("invalid LoRA adapter path %q: %w", path, err)
+	}
 	var adapterPtr api.OrtLoraAdapter
 
 	status := r.apiFuncs.CreateLoraAdapter(&pathBytes[0], r.allocator.ptr, &adapterPtr)
