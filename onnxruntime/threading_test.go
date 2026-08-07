@@ -87,8 +87,33 @@ func TestEnvWithGlobalThreadPools(t *testing.T) {
 func TestSessionOptionsDisablePerSessionThreads(t *testing.T) {
 	runtime := newTestRuntime(t)
 
-	session := newSessionWithOptions(t, runtime, &SessionOptions{
+	// DisablePerSessionThreads makes the session draw on the environment's
+	// global thread pools, so the env must be created with them. Pairing the
+	// option with a plain env is rejected by ONNX Runtime itself.
+	threadOpts, err := runtime.NewThreadingOptions()
+	if err != nil {
+		t.Fatalf("Failed to create threading options: %v", err)
+	}
+	defer threadOpts.Close()
+
+	env, err := runtime.NewEnvWithGlobalThreadPools("test-disable-per-session", LoggingLevelWarning, threadOpts)
+	if err != nil {
+		t.Fatalf("Failed to create env with global thread pools: %v", err)
+	}
+	defer env.Close()
+
+	modelData, err := os.ReadFile(testModelPath())
+	if err != nil {
+		t.Fatalf("Failed to read model file: %v", err)
+	}
+
+	session, err := runtime.NewSessionFromReader(env, bytes.NewReader(modelData), &SessionOptions{
 		DisablePerSessionThreads: true,
 	})
+	if err != nil {
+		t.Fatalf("Failed to create session with options: %v", err)
+	}
+	defer session.Close()
+
 	runInference(t, runtime, session)
 }

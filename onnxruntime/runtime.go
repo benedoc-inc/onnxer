@@ -191,9 +191,12 @@ func (r *Runtime) Close() error {
 	r.apiFuncs = nil
 
 	if r.libraryHandle != 0 {
-		// Release the native library handle. Any function pointers obtained
-		// from this library must not be used after Close.
-		_ = r.libraryHandle.Close()
+		// Deliberately not unloading the library here. Objects created from
+		// this Runtime (Env, Session, Value, ...) register GC cleanups that
+		// hold function pointers into it, and those cleanups may still run
+		// after Close if the caller dropped an object without closing it.
+		// Unloading would turn that into a call through an unmapped address.
+		// The handle is reclaimed by the OS at process exit.
 		r.libraryHandle = 0
 	}
 	return nil

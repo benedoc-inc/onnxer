@@ -26,10 +26,10 @@ type TensorData interface {
 // While a finalizer is set as a safety net, you should always call Close
 // explicitly (typically via defer) to ensure timely release of native memory.
 type Value struct {
-	ptr      api.OrtValue
-	infoPtr  api.OrtTensorTypeAndShapeInfo
-	runtime  *Runtime
-	cleanup  runtime.Cleanup
+	ptr         api.OrtValue
+	infoPtr     api.OrtTensorTypeAndShapeInfo
+	runtime     *Runtime
+	cleanup     runtime.Cleanup
 	infoCleanup runtime.Cleanup
 }
 

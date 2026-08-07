@@ -79,7 +79,9 @@ func (r *Runtime) Close() error {
 	}
 
 	if r.libraryHandle != 0 {
-		_ = r.libraryHandle.Close()
+		// Not unloading the library, for the same reason Shutdown is not
+		// called above: the global state it owns outlives an individual
+		// Runtime. The handle is reclaimed by the OS at process exit.
 		r.libraryHandle = 0
 	}
 
