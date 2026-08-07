@@ -23,6 +23,10 @@ detect_platform() {
         linux)
             OS="linux"
             ;;
+        # Git Bash / MSYS / Cygwin on Windows all report a prefixed uname.
+        mingw*|msys*|cygwin*|windows*)
+            OS="win"
+            ;;
         *)
             echo "Error: Unsupported OS: $os"
             exit 1
@@ -48,7 +52,13 @@ detect_platform() {
 # Build download URL
 build_url() {
     local base_url="https://github.com/microsoft/onnxruntime-genai/releases/download/v${VERSION}"
-    FILENAME="onnxruntime-genai-${VERSION}-${OS}-${ARCH}.tar.gz"
+    # Windows builds are published as .zip, every other platform as .tar.gz.
+    if [ "$OS" = "win" ]; then
+        EXT="zip"
+    else
+        EXT="tar.gz"
+    fi
+    FILENAME="onnxruntime-genai-${VERSION}-${OS}-${ARCH}.${EXT}"
     DOWNLOAD_URL="${base_url}/${FILENAME}"
 
     echo "Download URL: ${DOWNLOAD_URL}"
@@ -87,7 +97,19 @@ main() {
 
     # Extract
     echo "Extracting..."
-    tar xzf "$FILENAME"
+    if [ "$EXT" = "zip" ]; then
+        if command -v unzip &> /dev/null; then
+            unzip -q "$FILENAME"
+        elif command -v powershell &> /dev/null; then
+            powershell -NoProfile -Command \
+                "Expand-Archive -LiteralPath '$FILENAME' -DestinationPath '.' -Force"
+        else
+            echo "Error: unzip or powershell is required to extract $FILENAME"
+            exit 1
+        fi
+    else
+        tar xzf "$FILENAME"
+    fi
 
     # Find and move extracted directory
     EXTRACTED_DIR=$(find . -maxdepth 1 -type d -name "onnxruntime-genai-*" | head -n 1)
@@ -118,6 +140,8 @@ main() {
     echo "Usage example:"
     if [ "$OS" = "osx" ]; then
         echo "  go run ./examples/genai/ -lib $TARGET_DIR/lib/libonnxruntime-genai.dylib -model <model_path>"
+    elif [ "$OS" = "win" ]; then
+        echo "  go run ./examples/genai/ -lib $TARGET_DIR/lib/onnxruntime-genai.dll -model <model_path>"
     else
         echo "  go run ./examples/genai/ -lib $TARGET_DIR/lib/libonnxruntime-genai.so -model <model_path>"
     fi

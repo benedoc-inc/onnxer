@@ -15,6 +15,23 @@ func isModelAvailable() bool {
 	return testModelPath != ""
 }
 
+// runtimeUnavailable ends the test for a GenAI library that would not load.
+//
+// A missing library is a skip when nobody asked for one, so a plain `go test`
+// on a machine without GenAI installed still passes. Once
+// ONNXRUNTIME_GENAI_LIB_PATH points somewhere, failing to load it is a real
+// failure: that is the case in CI, and treating it as a skip would let the
+// platform quietly stop being covered, which is exactly how the Windows loader
+// went unexercised for so long.
+func runtimeUnavailable(t *testing.T, err error) {
+	t.Helper()
+
+	if libraryPath == "" {
+		t.Skipf("Skipping: GenAI library not available: %v", err)
+	}
+	t.Fatalf("GenAI library at ONNXRUNTIME_GENAI_LIB_PATH=%q failed to load: %v", libraryPath, err)
+}
+
 // newTestRuntime creates a new Runtime for testing.
 func newTestRuntime(t *testing.T) *Runtime {
 	t.Helper()
@@ -22,7 +39,7 @@ func newTestRuntime(t *testing.T) *Runtime {
 	// Use environment variable if set, otherwise let the system search standard paths
 	rt, err := NewRuntime(libraryPath)
 	if err != nil {
-		t.Skipf("Skipping: GenAI library not available: %v", err)
+		runtimeUnavailable(t, err)
 	}
 	t.Cleanup(func() { rt.Close() })
 
