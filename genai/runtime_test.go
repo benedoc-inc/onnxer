@@ -7,7 +7,7 @@ import (
 func TestNewRuntime(t *testing.T) {
 	rt, err := NewRuntime(libraryPath)
 	if err != nil {
-		t.Skipf("Skipping: GenAI library not available: %v", err)
+		runtimeUnavailable(t, err)
 	}
 	defer rt.Close()
 
@@ -22,7 +22,7 @@ func TestNewRuntime(t *testing.T) {
 func TestRuntimeClose(t *testing.T) {
 	rt, err := NewRuntime(libraryPath)
 	if err != nil {
-		t.Skipf("Skipping: GenAI library not available: %v", err)
+		runtimeUnavailable(t, err)
 	}
 
 	// Close should succeed
