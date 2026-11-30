@@ -215,3 +215,27 @@ jobs:
           echo "==> $target"
           GOOS=${target%/*} GOARCH=${target#*/} go build ./...
         done
+
+  # ⚠⚠ A STABLE NAME OVER AN UNSTABLE MATRIX, AND IT EXISTS FOR BRANCH
+  # PROTECTION. The `test` legs are named
+  # `test (ubuntu-latest, go1.26.x, ort1.24.2)` -- the versions are IN the
+  # context name, so requiring those names directly strands `main` the moment
+  # anyone bumps Go or ONNX Runtime: the required context is never reported
+  # again and no PR can satisfy it. This job's name never changes.
+  #
+  # ⚠ Branch protection on this repository required only `lint`, `cross-compile`
+  # and `examples` for exactly that reason, which meant a pull request with a
+  # wholly failing test matrix satisfied every required check. A gate that
+  # cannot see the tests is worse than no gate, because it reads as one.
+  tests-passed:
+    needs: [test]
+    # ⚠ `always()`, or this job is SKIPPED when the matrix fails -- and a
+    # skipped job reports nothing, so the gate silently stops gating. It must
+    # run and then fail on the result it was given.
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - name: Every test matrix leg must have passed
+      run: |
+        echo "test matrix result: ${{ needs.test.result }}"
+        test "${{ needs.test.result }}" = "success"
