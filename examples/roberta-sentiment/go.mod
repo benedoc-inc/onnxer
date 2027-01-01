@@ -1,6 +1,6 @@
 module github.com/benedoc-inc/onnxer/examples/roberta-sentiment
 
-go 1.25
+go 1.25.0
 
 require (
 	github.com/benedoc-inc/onnxer v0.0.0
@@ -15,7 +15,7 @@ require (
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/schollz/progressbar/v2 v2.15.0 // indirect
 	github.com/sugarme/regexpset v0.0.0-20200920021344-4d4ec8eaf93c // indirect
-	golang.org/x/text v0.30.0 // indirect
+	golang.org/x/text v0.39.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
